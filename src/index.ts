@@ -41,7 +41,6 @@ type TextLine = {
   boundingBox?: BoundingBox;
   recognizedLanguages: string[];
   cornerPoints?: Point[];
-  confidence: number;
 };
 
 type TextBlock = {
@@ -65,6 +64,11 @@ export interface CropRegion{
   height: number;
 }
 
+export interface ScanOCRParams {
+  cropRegion?: CropRegion;
+  enableTextSmoothing?: boolean;
+}
+
 export type OCRFrame = {
   result: Text;
 };
@@ -74,7 +78,7 @@ export type OCRFrame = {
  */
 const plugin = VisionCameraProxy.initFrameProcessorPlugin('scanOCR');
 
-export function scanOCR(frame: Frame, params?: any): OCRFrame {
+export function scanOCR(frame: Frame, params?: ScanOCRParams): OCRFrame {
   'worklet';
   if (plugin == null) {
     throw new Error(
@@ -87,4 +91,3 @@ export function scanOCR(frame: Frame, params?: any): OCRFrame {
     return plugin.call(frame) as any;
   }
 }
-

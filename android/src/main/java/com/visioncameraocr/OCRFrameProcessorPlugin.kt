@@ -47,7 +47,6 @@ class OCRFrameProcessorPlugin(proxy: VisionCameraProxy, options: Map<String, Any
             val lineMap = hashMapOf<String, Any?>()
 
             lineMap["text"] = line.text
-            lineMap["confidence"] = line.confidence.toDouble()
             lineMap["recognizedLanguages"] = getRecognizedLanguages(line.recognizedLanguage)
             lineMap["cornerPoints"] = line.cornerPoints?.let { getCornerPoints(it) }
             lineMap["frame"] = line.boundingBox?.let { getFrame(it)  }
@@ -138,26 +137,12 @@ class OCRFrameProcessorPlugin(proxy: VisionCameraProxy, options: Map<String, Any
         return box
     }
 
-    private fun resize(image: Bitmap, maxWidth: Int, maxHeight: Int): Bitmap {
-        var image = image
-        if (maxHeight > 0 && maxWidth > 0) {
-            val width = image.width
-            val height = image.height
-            val ratioBitmap = width.toFloat() / height.toFloat()
-            val ratioMax = maxWidth.toFloat() / maxHeight.toFloat()
+    private fun shouldEnableTextSmoothing(params: Map<String, Any>?): Boolean {
+        return params?.get("enableTextSmoothing") as? Boolean ?: false
+    }
 
-            var finalWidth = maxWidth
-            var finalHeight = maxHeight
-            if (ratioMax > ratioBitmap) {
-                finalWidth = (maxHeight.toFloat() * ratioBitmap).toInt()
-            } else {
-                finalHeight = (maxWidth.toFloat() / ratioBitmap).toInt()
-            }
-            image = Bitmap.createScaledBitmap(image, finalWidth, finalHeight, true)
-            return image
-        } else {
-            return image
-        }
+    private fun toPercent(region: Map<*, *>, key: String): Double {
+        return (region[key] as? Number)?.toDouble() ?: 0.0
     }
 
     private fun preprocessImage(bitmap: Bitmap): Bitmap {
@@ -172,6 +157,7 @@ class OCRFrameProcessorPlugin(proxy: VisionCameraProxy, options: Map<String, Any
         canvas.drawBitmap(bitmap, 0f, 0f, paint)
 
         val resizedBitmap = Bitmap.createScaledBitmap(grayBitmap, 520, 110, true) // Resize to desired dimensions
+        grayBitmap.recycle()
 
         return resizedBitmap
     }
@@ -179,59 +165,95 @@ class OCRFrameProcessorPlugin(proxy: VisionCameraProxy, options: Map<String, Any
     override fun callback(frame: Frame, params: Map<String, Any>?): Any? {
         val result = hashMapOf<String, Any>()
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        val shouldSmoothText = shouldEnableTextSmoothing(params)
+        var mlkitResult: Text? = null
 
         if (params?.containsKey("cropRegion") == true) {
-            var bm: Bitmap = BitmapUtils.getBitmap(frame)
-            val cropRegion = params["cropRegion"] as Map<String, Object>
-            val left = (cropRegion["left"] as Double) / 100.0 * bm.width
-            val top = (cropRegion["top"] as Double) / 100.0 * bm.height
-            val width = (cropRegion["width"] as Double) / 100.0 * bm.width
-            val height = (cropRegion["height"] as Double) / 100.0 * bm.height
-            bm = Bitmap.createBitmap(
-                bm,
-                left.toInt(),
-                top.toInt(),
-                width.toInt(),
-                height.toInt(),
-                null,
-                false
-            )
-            val grayImage = preprocessImage(bm)
-            val image = InputImage.fromBitmap(grayImage, frame.imageProxy.imageInfo.rotationDegrees)
-            val task: Task<Text> = recognizer.process(image)
+            var sourceBitmap: Bitmap? = null
+            var croppedBitmap: Bitmap? = null
+            var processedBitmap: Bitmap? = null
             try {
-                val text: Text = Tasks.await(task)
-                if (text.text.isNotEmpty()) {
-                    OCRResult.addResult(text.text.replace(Regex("[^a-zA-Z0-9]+"), ""))
-                }
-                result["text"] = OCRResult.getMostFrequentOrLatest()
+                sourceBitmap = BitmapUtils.getBitmap(frame)
+                val frameBitmap = sourceBitmap ?: return null
+                val cropRegion = params["cropRegion"] as? Map<*, *> ?: return null
+
+                val leftPercent = toPercent(cropRegion, "left")
+                val topPercent = toPercent(cropRegion, "top")
+                val widthPercent = toPercent(cropRegion, "width")
+                val heightPercent = toPercent(cropRegion, "height")
+
+                val sourceWidth = frameBitmap.width
+                val sourceHeight = frameBitmap.height
+
+                val safeLeft = (leftPercent / 100.0 * sourceWidth).toInt().coerceIn(0, sourceWidth - 1)
+                val safeTop = (topPercent / 100.0 * sourceHeight).toInt().coerceIn(0, sourceHeight - 1)
+                val safeWidth = (widthPercent / 100.0 * sourceWidth).toInt().coerceAtLeast(1)
+                val safeHeight = (heightPercent / 100.0 * sourceHeight).toInt().coerceAtLeast(1)
+                val boundedWidth = safeWidth.coerceAtMost(sourceWidth - safeLeft)
+                val boundedHeight = safeHeight.coerceAtMost(sourceHeight - safeTop)
+
+                val frameCrop = Bitmap.createBitmap(
+                    frameBitmap,
+                    safeLeft,
+                    safeTop,
+                    boundedWidth,
+                    boundedHeight,
+                    null,
+                    false
+                )
+                croppedBitmap = frameCrop
+                processedBitmap = preprocessImage(frameCrop)
+                val outputBitmap = processedBitmap ?: return null
+
+                val image = InputImage.fromBitmap(outputBitmap, frame.imageProxy.imageInfo.rotationDegrees)
+                val task: Task<Text> = recognizer.process(image)
+                mlkitResult = Tasks.await(task)
             } catch (e: Exception) {
                 e.printStackTrace()
                 return null
             } finally {
-                bm.recycle()
+                processedBitmap?.recycle()
+                if (croppedBitmap != null && croppedBitmap !== processedBitmap) {
+                    croppedBitmap?.recycle()
+                }
+                sourceBitmap?.recycle()
             }
         } else {
             @SuppressLint("UnsafeOptInUsageError")
             val mediaImage: Image? = frame.image
 
             if (mediaImage != null) {
-
                 val image = InputImage.fromMediaImage(mediaImage, frame.imageProxy.imageInfo.rotationDegrees)
                 val task: Task<Text> = recognizer.process(image)
                 try {
-                    val text: Text = Tasks.await(task)
-                    //  OCRFrameProcessorPlugin.logExtrasForTesting(text)
-                    result["text"] = text.text
-                    result["blocks"] = getBlockArray(text.textBlocks)
+                    mlkitResult = Tasks.await(task)
                 } catch (e: Exception) {
                     e.printStackTrace()
                     return null
                 } finally {
-                    mediaImage.close() // Ensure the image is always closed after processing
+                    mediaImage.close()
                 }
             }
         }
+
+        if (mlkitResult == null) {
+            result["text"] = ""
+            result["blocks"] = emptyList<HashMap<String, Any?>>()
+            return hashMapOf("result" to result)
+        }
+
+        val text = mlkitResult ?: return hashMapOf("result" to result)
+
+        if (shouldSmoothText) {
+            if (text.text.isNotEmpty()) {
+                OCRResult.addResult(text.text.replace(Regex("[^a-zA-Z0-9]+"), ""))
+            }
+            result["text"] = OCRResult.getMostFrequentOrLatest()
+        } else {
+            result["text"] = text.text
+        }
+        result["blocks"] = getBlockArray(text.textBlocks)
+
         return hashMapOf("result" to result)
     }
 

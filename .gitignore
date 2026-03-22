@@ -39,6 +39,7 @@ android.iml
 # Cocoapods
 #
 example/ios/Pods
+example/ios/Podfile.lock
 
 # node.js
 #
@@ -68,3 +69,11 @@ lib/
 !.yarn/versions
 # testing
 /coverage
+
+# local benchmark runs
+/benchmarks/runs/*
+!/benchmarks/runs/.gitkeep
+
+# local fixture intake
+/fixtures/inbox/*
+!/fixtures/inbox/README.md

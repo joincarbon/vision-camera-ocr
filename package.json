@@ -15,6 +15,7 @@
     "cpp",
     "VisionCameraOcr.podspec",
     "!lib/typescript/example",
+    "!android/.gradle",
     "!android/build",
     "!ios/build",
     "!**/__tests__",
@@ -25,7 +26,8 @@
     "test": "jest",
     "typescript": "tsc --noEmit",
     "lint": "eslint \"**/*.{js,ts,tsx}\"",
-    "prepare": "bob build",
+    "build": "bob build",
+    "prepublishOnly": "npm run build",
     "release": "release-it",
     "example": "yarn --cwd example",
     "pods": "cd example && pod-install --quiet",
@@ -127,5 +129,6 @@
         }
       ]
     ]
-  }
+  },
+  "packageManager": "yarn@3.6.4+sha512.e70835d4d6d62c07be76b3c1529cb640c7443f0fe434ef4b6478a5a399218cbaf1511b396b3c56eb03bc86424cff2320f6167ad2fde273aa0df6e60b7754029f"
 }

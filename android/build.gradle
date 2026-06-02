@@ -133,6 +133,7 @@ dependencies {
   implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlin_version"
 
   api project(":react-native-vision-camera")
-  implementation "com.google.mlkit:text-recognition:19.0.1"
+  // Play Services-delivered ML Kit (downloaded on demand) to keep app size down.
+  implementation 'com.google.android.gms:play-services-mlkit-text-recognition:19.0.1'
   implementation "androidx.camera:camera-core:1.1.0"
 }
